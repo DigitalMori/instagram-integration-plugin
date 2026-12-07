@@ -1,4 +1,4 @@
-"""Application service for Instagram conversations and replies (DIP: depends on gateway & client factory)."""
+"""Application service for Instagram (Chats, Comments, Insights, Tags/Mentions, Webhooks)."""
 
 from typing import Any, Callable, Dict, List, Optional
 
@@ -10,6 +10,14 @@ from app.plugins.instagram_integration.instagram_client import (
     IInstagramClient,
     InstagramMessagingClient,
 )
+from app.plugins.instagram_integration.webhook import (
+    parse_webhook_events,
+    verify_signature,
+    verify_webhook_challenge,
+)
+
+DEFAULT_ACCOUNT_METRICS = ["impressions", "reach", "profile_views"]
+DEFAULT_MEDIA_METRICS = ["impressions", "reach", "saved", "shares"]
 
 
 class InstagramNotConfiguredError(Exception):
@@ -17,7 +25,7 @@ class InstagramNotConfiguredError(Exception):
 
 
 class InstagramChatService:
-    """Coordinates reading config and calling the Instagram Messaging client."""
+    """Coordinates reading config and calling the Instagram Graph API client."""
 
     def __init__(
         self,
@@ -33,6 +41,7 @@ class InstagramChatService:
             "configured": cfg.api_ready,
             "account_id": cfg.account_id,
             "graph_version": cfg.graph_version,
+            "auto_reply_enabled": cfg.auto_reply_enabled,
         }
 
     def _client(self, session: Session) -> tuple[InstagramConfig, IInstagramClient]:
@@ -43,6 +52,7 @@ class InstagramChatService:
             )
         return cfg, self._client_factory(cfg)
 
+    # ---- Messaging ----
     def list_conversations(
         self, session: Session, *, limit: int = 25, after: Optional[str] = None
     ) -> Dict[str, Any]:
@@ -95,7 +105,7 @@ class InstagramChatService:
                     "attachments": (msg.get("attachments") or {}).get("data") or [],
                 }
             )
-        messages.reverse()  # chronological order for chat UI
+        messages.reverse()
         paging = (raw.get("paging") or {}).get("cursors") or {}
         return {"messages": messages, "next_cursor": paging.get("after")}
 
@@ -107,3 +117,76 @@ class InstagramChatService:
             raise ValueError("Recipient ID is required.")
         _, client = self._client(session)
         return client.send_message(recipient_id.strip(), clean_text)
+
+    # ---- Comments & Media ----
+    def list_media(self, session: Session, *, limit: int = 20) -> Dict[str, Any]:
+        _, client = self._client(session)
+        raw = client.list_media(limit=limit)
+        return {"media": raw.get("data", [])}
+
+    def list_comments(self, session: Session, media_id: str, *, limit: int = 50) -> Dict[str, Any]:
+        _, client = self._client(session)
+        raw = client.list_comments(media_id, limit=limit)
+        return {"comments": raw.get("data", [])}
+
+    def reply_to_comment(self, session: Session, *, comment_id: str, message: str) -> Dict[str, Any]:
+        clean = (message or "").strip()
+        if not clean:
+            raise ValueError("Comment reply cannot be empty.")
+        _, client = self._client(session)
+        return client.reply_to_comment(comment_id, clean)
+
+    def hide_comment(self, session: Session, *, comment_id: str, hide: bool = True) -> Dict[str, Any]:
+        _, client = self._client(session)
+        return client.hide_comment(comment_id, hide=hide)
+
+    def delete_comment(self, session: Session, *, comment_id: str) -> Dict[str, Any]:
+        _, client = self._client(session)
+        return client.delete_comment(comment_id)
+
+    # ---- Insights ----
+    def get_account_insights(
+        self, session: Session, *, metrics: Optional[List[str]] = None, period: str = "day"
+    ) -> Dict[str, Any]:
+        _, client = self._client(session)
+        raw = client.get_account_insights(metrics or DEFAULT_ACCOUNT_METRICS, period=period)
+        return {"insights": raw.get("data", [])}
+
+    def get_media_insights(
+        self, session: Session, media_id: str, *, metrics: Optional[List[str]] = None
+    ) -> Dict[str, Any]:
+        _, client = self._client(session)
+        raw = client.get_media_insights(media_id, metrics or DEFAULT_MEDIA_METRICS)
+        return {"insights": raw.get("data", [])}
+
+    # ---- Mentions & Tags ----
+    def list_tags(self, session: Session, *, limit: int = 25) -> Dict[str, Any]:
+        _, client = self._client(session)
+        raw = client.list_tags(limit=limit)
+        return {"tags": raw.get("data", [])}
+
+    # ---- Webhooks & Auto-reply ----
+    def verify_webhook(self, session: Session, *, mode: str, token: str, challenge: str) -> str:
+        cfg = self._gateway.config(session)
+        return verify_webhook_challenge(mode, token, challenge, cfg.webhook_verify_token)
+
+    def handle_webhook(
+        self, session: Session, *, raw_body: bytes, signature: str, payload: Dict[str, Any]
+    ) -> Dict[str, Any]:
+        cfg = self._gateway.config(session)
+        if not verify_signature(raw_body, signature, cfg.app_secret):
+            raise PermissionError("Invalid X-Hub-Signature-256 header.")
+
+        events = parse_webhook_events(payload, account_id=cfg.account_id)
+        auto_replies = 0
+        if cfg.api_ready and cfg.auto_reply_enabled and cfg.auto_reply_message:
+            client = self._client_factory(cfg)
+            for ev in events:
+                if ev["type"] == "message" and ev.get("sender_id"):
+                    client.send_message(ev["sender_id"], cfg.auto_reply_message)
+                    auto_replies += 1
+                elif ev["type"] == "comment" and ev.get("comment_id"):
+                    client.reply_to_comment(ev["comment_id"], cfg.auto_reply_message)
+                    auto_replies += 1
+
+        return {"received": len(events), "auto_replies": auto_replies, "events": events}

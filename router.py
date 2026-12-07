@@ -1,8 +1,9 @@
 """HTTP adapter of the Instagram Integration plugin, mounted under /api/v1/plugins/instagram_integration."""
 
-from typing import Any, Dict, Optional
+from typing import Any, Dict, List, Optional
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, status
+from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
 from app.core.permissions import require_permission
@@ -25,6 +26,7 @@ def get_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
     return _service.status(db)
 
 
+# ---- Messaging ----
 @router.get("/conversations", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
 def list_conversations(
     limit: int = Query(25, ge=1, le=50),
@@ -75,5 +77,139 @@ def reply_to_conversation(
         raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
     except InstagramNotConfiguredError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+# ---- Comments & Media ----
+@router.get("/media", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def list_media(limit: int = Query(20, ge=1, le=50), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    try:
+        return _service.list_media(db, limit=limit)
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/media/{media_id}/comments", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def list_comments(media_id: str, limit: int = Query(50, ge=1, le=100), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    try:
+        return _service.list_comments(db, media_id, limit=limit)
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/comments/{comment_id}/reply", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def reply_to_comment(
+    comment_id: str, payload: Dict[str, Any] = Body(...), db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    message = str(payload.get("message") or "").strip()
+    try:
+        result = _service.reply_to_comment(db, comment_id=comment_id, message=message)
+        return {"ok": True, "result": result}
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.post("/comments/{comment_id}/hide", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def hide_comment(
+    comment_id: str, payload: Dict[str, Any] = Body(default={}), db: Session = Depends(get_db)
+) -> Dict[str, Any]:
+    hide = bool(payload.get("hide", True))
+    try:
+        return {"ok": True, "result": _service.hide_comment(db, comment_id=comment_id, hide=hide)}
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.delete("/comments/{comment_id}", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def delete_comment(comment_id: str, db: Session = Depends(get_db)) -> Dict[str, Any]:
+    try:
+        return {"ok": True, "result": _service.delete_comment(db, comment_id=comment_id)}
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+# ---- Insights ----
+@router.get("/insights", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def get_account_insights(
+    period: str = Query("day"),
+    metrics: Optional[List[str]] = Query(None),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    try:
+        return _service.get_account_insights(db, metrics=metrics, period=period)
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+@router.get("/media/{media_id}/insights", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def get_media_insights(
+    media_id: str,
+    metrics: Optional[List[str]] = Query(None),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    try:
+        return _service.get_media_insights(db, media_id, metrics=metrics)
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+# ---- Mentions & Tags ----
+@router.get("/tags", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
+def list_tags(limit: int = Query(25, ge=1, le=50), db: Session = Depends(get_db)) -> Dict[str, Any]:
+    try:
+        return _service.list_tags(db, limit=limit)
+    except InstagramNotConfiguredError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    except InstagramApiError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
+
+
+# ---- Webhooks (public endpoints verified by Meta token / HMAC signature) ----
+@router.get("/webhook")
+def verify_webhook(
+    hub_mode: str = Query("", alias="hub.mode"),
+    hub_verify_token: str = Query("", alias="hub.verify_token"),
+    hub_challenge: str = Query("", alias="hub.challenge"),
+    db: Session = Depends(get_db),
+) -> PlainTextResponse:
+    try:
+        challenge = _service.verify_webhook(db, mode=hub_mode, token=hub_verify_token, challenge=hub_challenge)
+        return PlainTextResponse(content=challenge)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+
+@router.post("/webhook")
+async def receive_webhook(
+    request: Request,
+    x_hub_signature_256: str = Header("", alias="X-Hub-Signature-256"),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    raw_body = await request.body()
+    try:
+        payload = await request.json()
+    except ValueError:
+        payload = {}
+    try:
+        return _service.handle_webhook(db, raw_body=raw_body, signature=x_hub_signature_256, payload=payload)
+    except PermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
     except InstagramApiError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc

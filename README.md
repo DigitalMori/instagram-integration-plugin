@@ -1,28 +1,21 @@
 # Instagram Integration Plugin for ZenShop
 
-Connects ZenShop to the **Instagram Messaging API** (Meta Graph API) so you can view all Instagram Direct conversations and reply directly from the ZenShop backoffice.
+Connects ZenShop to the **Instagram Graph API** so you can manage Direct chats, post comments, insights, mentions/tags, and webhook auto-replies from the ZenShop backoffice.
 
 ## Features
 
-- **Conversations list**: View recent Instagram Direct threads with participant username and last message preview.
-- **Message history**: Read inbound and outbound messages in chronological order.
-- **Direct replies**: Reply to customers directly from **Backoffice -> Instagram Chats**.
-- **Encrypted credentials**: `instagram_access_token` is stored encrypted and masked by ZenShop core.
+- **Direct Chats**: View Instagram Direct conversations and reply from **Backoffice -> Instagram -> Chats**.
+- **Post & Reel Comments**: List media, read comments, reply, hide/unhide, or delete comments.
+- **Insights**: View account-level metrics (`impressions`, `reach`, `profile_views`) and per-media insights.
+- **Mentions & Tags**: Monitor posts where your account is tagged.
+- **Webhooks & Auto-Reply**: Verify Meta webhook challenges (`GET /webhook`), validate `X-Hub-Signature-256` (`POST /webhook`), and optionally send automatic replies to new inbound DMs and comments.
+- **Encrypted credentials**: `instagram_access_token` and `instagram_app_secret` are stored encrypted and masked by ZenShop core.
 
 ## Requirements
 
 1. An **Instagram Professional** account (Business or Creator) linked to a Facebook Page.
-2. A Meta App with the `instagram_manage_messages` permission.
+2. A Meta App with `instagram_manage_messages`, `instagram_manage_comments`, and `instagram_manage_insights` permissions.
 3. Your **Instagram Account ID** and a **Page / System User Access Token**.
-
-## Configuration
-
-1. Install and enable **Instagram Integration** from the ZenShop Workshop / Plugins page.
-2. Open the plugin settings and fill in:
-   - **Instagram Account ID**
-   - **Instagram Access Token**
-   - **Graph API version** (default: `v24.0`)
-3. Open **Instagram Chats** in the backoffice sidebar.
 
 ## Release
 

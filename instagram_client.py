@@ -1,6 +1,6 @@
-"""Meta Graph API client for Instagram Messaging (conversations, messages, replies)."""
+"""Meta Graph API client for Instagram (Messaging, Comments, Insights, Tags/Mentions)."""
 
-from typing import Any, Dict, Optional, Protocol
+from typing import Any, Dict, List, Optional, Protocol
 
 import httpx
 
@@ -24,10 +24,18 @@ class IInstagramClient(Protocol):
         self, conversation_id: str, limit: int = 25, after: Optional[str] = None
     ) -> Dict[str, Any]: ...
     def send_message(self, recipient_id: str, text: str) -> Dict[str, Any]: ...
+    def list_media(self, limit: int = 20) -> Dict[str, Any]: ...
+    def list_comments(self, media_id: str, limit: int = 50) -> Dict[str, Any]: ...
+    def reply_to_comment(self, comment_id: str, message: str) -> Dict[str, Any]: ...
+    def hide_comment(self, comment_id: str, hide: bool = True) -> Dict[str, Any]: ...
+    def delete_comment(self, comment_id: str) -> Dict[str, Any]: ...
+    def get_account_insights(self, metrics: List[str], period: str = "day") -> Dict[str, Any]: ...
+    def get_media_insights(self, media_id: str, metrics: List[str]) -> Dict[str, Any]: ...
+    def list_tags(self, limit: int = 25) -> Dict[str, Any]: ...
 
 
 class InstagramMessagingClient:
-    """HTTP client for Instagram Messaging via Meta Graph API."""
+    """HTTP client for Instagram Graph API."""
 
     def __init__(
         self,
@@ -71,7 +79,7 @@ class InstagramMessagingClient:
         except ValueError:
             payload = {}
 
-        if response.status_code >= 400 or "error" in payload:
+        if response.status_code >= 400 or (isinstance(payload, dict) and "error" in payload):
             err = payload.get("error") if isinstance(payload, dict) else None
             msg = err.get("message") if isinstance(err, dict) else None
             raise InstagramApiError(
@@ -81,6 +89,7 @@ class InstagramMessagingClient:
 
         return payload if isinstance(payload, dict) else {}
 
+    # ---- Messaging ----
     def list_conversations(self, limit: int = 25, after: Optional[str] = None) -> Dict[str, Any]:
         params: Dict[str, Any] = {
             "platform": "instagram",
@@ -109,3 +118,47 @@ class InstagramMessagingClient:
             "messaging_type": "RESPONSE",
         }
         return self._request("POST", f"{self._config.account_id}/messages", json_body=body)
+
+    # ---- Comments & Media ----
+    def list_media(self, limit: int = 20) -> Dict[str, Any]:
+        params = {
+            "fields": "id,caption,media_type,media_url,permalink,timestamp,comments_count,like_count",
+            "limit": max(1, min(limit, 50)),
+        }
+        return self._request("GET", f"{self._config.account_id}/media", params=params)
+
+    def list_comments(self, media_id: str, limit: int = 50) -> Dict[str, Any]:
+        params = {
+            "fields": "id,text,username,timestamp,hidden,like_count,from",
+            "limit": max(1, min(limit, 100)),
+        }
+        return self._request("GET", f"{media_id}/comments", params=params)
+
+    def reply_to_comment(self, comment_id: str, message: str) -> Dict[str, Any]:
+        return self._request("POST", f"{comment_id}/replies", params={"message": message})
+
+    def hide_comment(self, comment_id: str, hide: bool = True) -> Dict[str, Any]:
+        return self._request("POST", comment_id, params={"hide": str(hide).lower()})
+
+    def delete_comment(self, comment_id: str) -> Dict[str, Any]:
+        return self._request("DELETE", comment_id)
+
+    # ---- Insights ----
+    def get_account_insights(self, metrics: List[str], period: str = "day") -> Dict[str, Any]:
+        params = {
+            "metric": ",".join(metrics),
+            "period": period,
+        }
+        return self._request("GET", f"{self._config.account_id}/insights", params=params)
+
+    def get_media_insights(self, media_id: str, metrics: List[str]) -> Dict[str, Any]:
+        params = {"metric": ",".join(metrics)}
+        return self._request("GET", f"{media_id}/insights", params=params)
+
+    # ---- Mentions & Tags ----
+    def list_tags(self, limit: int = 25) -> Dict[str, Any]:
+        params = {
+            "fields": "id,caption,media_type,media_url,permalink,timestamp,username",
+            "limit": max(1, min(limit, 50)),
+        }
+        return self._request("GET", f"{self._config.account_id}/tags", params=params)
