@@ -25,7 +25,7 @@ class InstagramIntegrationPlugin(BasePlugin):
 
     id = "instagram_integration"
     name = "Instagram Integration"
-    version = "1.2.1"
+    version = "1.2.2"
     description = "Connects to Instagram Graph API for Direct chats, post comments, insights, tags/mentions, and auto-reply webhooks."
     author = "DigitalMori"
 

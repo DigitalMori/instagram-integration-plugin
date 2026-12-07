@@ -1,86 +1,80 @@
 {# Instagram Integration: Direct chats, post comments, insights, and mentions/tags. #}
-<div class="container-xl py-4">
-  <div class="d-flex justify-content-between align-items-center mb-3">
+<div class="space-y-5" id="instagramAdmin">
+  <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h2 class="page-title mb-0"><i class="ti ti-brand-instagram me-2"></i>Instagram</h2>
-      <div class="text-muted small">Direct chats, post comments, insights, and mentions/tags</div>
+      <h1 class="text-lg font-semibold text-white flex items-center gap-2">
+        <i class="ti ti-brand-instagram"></i> Instagram
+      </h1>
+      <p class="text-xs text-slate-400 mt-1">Direct chats, post comments, insights, and mentions/tags</p>
     </div>
-    <button id="ig-refresh-btn" class="btn btn-outline-primary btn-sm">
-      <i class="ti ti-refresh me-1"></i>Refresh
+    <button id="ig-refresh-btn" type="button" class="px-3 py-2 text-xs rounded-md border border-white/15 text-slate-200 hover:bg-white/5">
+      <i class="ti ti-refresh mr-1"></i>Refresh
     </button>
   </div>
 
-  <div id="ig-not-configured" class="alert alert-warning d-none">
+  <div id="ig-not-configured" class="hidden rounded-lg border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-amber-200">
     Instagram Integration is not configured yet. Set your <strong>Instagram Account ID</strong> and
-    <strong>Instagram Access Token</strong> in <a href="/backoffice/plugins">Plugins &rarr; Settings</a>.
+    <strong>Instagram Access Token</strong> in <a href="/backoffice/plugins" class="underline">Plugins &rarr; Settings</a>.
   </div>
-  <div id="ig-error" class="alert alert-danger d-none"></div>
+  <div id="ig-error" class="hidden rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-200"></div>
 
-  <ul class="nav nav-tabs mb-3" id="ig-tabs">
-    <li class="nav-item"><button class="nav-link active" data-tab="chats">Chats</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="comments">Comments</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="insights">Insights</button></li>
-    <li class="nav-item"><button class="nav-link" data-tab="tags">Mentions &amp; Tags</button></li>
-  </ul>
+  <div class="flex flex-wrap gap-2 border-b border-white/10 pb-2" id="ig-tabs">
+    <button type="button" class="ig-tab-btn px-3 py-1.5 text-xs rounded-md bg-white/15 text-white font-medium" data-tab="chats">Chats</button>
+    <button type="button" class="ig-tab-btn px-3 py-1.5 text-xs rounded-md text-slate-300 hover:bg-white/5" data-tab="comments">Comments</button>
+    <button type="button" class="ig-tab-btn px-3 py-1.5 text-xs rounded-md text-slate-300 hover:bg-white/5" data-tab="insights">Insights</button>
+    <button type="button" class="ig-tab-btn px-3 py-1.5 text-xs rounded-md text-slate-300 hover:bg-white/5" data-tab="tags">Mentions &amp; Tags</button>
+  </div>
 
   <!-- CHATS TAB -->
   <div id="tab-chats" class="ig-tab-pane">
-    <div class="row g-3">
-      <div class="col-md-4">
-        <div class="card" style="height: 560px; overflow-y: auto;">
-          <div class="card-header fw-bold">Conversations</div>
-          <div id="ig-conversations" class="list-group list-group-flush"></div>
-        </div>
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="rounded-lg border border-white/10 bg-white/[0.02] flex flex-col h-[540px]">
+        <div class="px-4 py-3 border-b border-white/10 text-xs font-semibold text-slate-200">Conversations</div>
+        <div id="ig-conversations" class="flex-1 overflow-y-auto divide-y divide-white/5"></div>
       </div>
-      <div class="col-md-8">
-        <div class="card d-flex flex-column" style="height: 560px;">
-          <div class="card-header fw-bold" id="ig-active-title">Select a conversation</div>
-          <div id="ig-messages" class="card-body flex-grow-1 overflow-auto d-flex flex-column gap-2">
-            <div class="text-muted small m-auto">Choose a conversation on the left to view messages.</div>
-          </div>
-          <div class="card-footer">
-            <form id="ig-reply-form" class="d-flex gap-2">
-              <input id="ig-reply-input" type="text" class="form-control" placeholder="Type a reply..." disabled />
-              <button id="ig-send-btn" type="submit" class="btn btn-primary" disabled>Send</button>
-            </form>
-          </div>
+      <div class="md:col-span-2 rounded-lg border border-white/10 bg-white/[0.02] flex flex-col h-[540px]">
+        <div class="px-4 py-3 border-b border-white/10 text-xs font-semibold text-slate-200" id="ig-active-title">Select a conversation</div>
+        <div id="ig-messages" class="flex-1 overflow-y-auto p-4 flex flex-col gap-2">
+          <div class="text-xs text-slate-400 m-auto">Choose a conversation on the left to view messages.</div>
+        </div>
+        <div class="p-3 border-t border-white/10">
+          <form id="ig-reply-form" class="flex gap-2">
+            <input id="ig-reply-input" type="text" class="flex-1 rounded-md border border-white/15 bg-black/20 px-3 py-2 text-xs text-white placeholder-slate-500 disabled:opacity-50" placeholder="Type a reply..." disabled />
+            <button id="ig-send-btn" type="submit" class="px-4 py-2 text-xs rounded-md bg-indigo-600 text-white hover:bg-indigo-500 disabled:opacity-50" disabled>Send</button>
+          </form>
         </div>
       </div>
     </div>
   </div>
 
   <!-- COMMENTS TAB -->
-  <div id="tab-comments" class="ig-tab-pane d-none">
-    <div class="row g-3">
-      <div class="col-md-4">
-        <div class="card" style="height: 560px; overflow-y: auto;">
-          <div class="card-header fw-bold">Posts &amp; Reels</div>
-          <div id="ig-media-list" class="list-group list-group-flush"></div>
-        </div>
+  <div id="tab-comments" class="ig-tab-pane hidden">
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+      <div class="rounded-lg border border-white/10 bg-white/[0.02] flex flex-col h-[540px]">
+        <div class="px-4 py-3 border-b border-white/10 text-xs font-semibold text-slate-200">Posts &amp; Reels</div>
+        <div id="ig-media-list" class="flex-1 overflow-y-auto divide-y divide-white/5"></div>
       </div>
-      <div class="col-md-8">
-        <div class="card" style="height: 560px; overflow-y: auto;">
-          <div class="card-header fw-bold" id="ig-comments-title">Select a post</div>
-          <div id="ig-comments-list" class="list-group list-group-flush">
-            <div class="p-3 text-muted small">Choose a post on the left to moderate comments.</div>
-          </div>
+      <div class="md:col-span-2 rounded-lg border border-white/10 bg-white/[0.02] flex flex-col h-[540px]">
+        <div class="px-4 py-3 border-b border-white/10 text-xs font-semibold text-slate-200" id="ig-comments-title">Select a post</div>
+        <div id="ig-comments-list" class="flex-1 overflow-y-auto divide-y divide-white/5">
+          <div class="p-4 text-xs text-slate-400">Choose a post on the left to moderate comments.</div>
         </div>
       </div>
     </div>
   </div>
 
   <!-- INSIGHTS TAB -->
-  <div id="tab-insights" class="ig-tab-pane d-none">
-    <div id="ig-insights-grid" class="row g-3"></div>
+  <div id="tab-insights" class="ig-tab-pane hidden">
+    <div id="ig-insights-grid" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
   </div>
 
   <!-- TAGS TAB -->
-  <div id="tab-tags" class="ig-tab-pane d-none">
-    <div id="ig-tags-grid" class="row g-3"></div>
+  <div id="tab-tags" class="ig-tab-pane hidden">
+    <div id="ig-tags-grid" class="grid grid-cols-1 md:grid-cols-3 gap-4"></div>
   </div>
 </div>
 
-<script>
+<script nonce="{{ csp_nonce }}">
 (function () {
   const API = "/api/v1/plugins/instagram_integration";
   let activeTab = "chats";
@@ -90,14 +84,14 @@
   const elNotConfigured = document.getElementById("ig-not-configured");
   const elError = document.getElementById("ig-error");
 
-  function showError(msg) { elError.textContent = msg; elError.classList.remove("d-none"); }
-  function clearError() { elError.classList.add("d-none"); }
+  function showError(msg) { elError.textContent = msg; elError.classList.remove("hidden"); }
+  function clearError() { elError.classList.add("hidden"); }
 
   async function apiFetch(path, opts) {
     clearError();
     const res = await fetch(`${API}${path}`, opts);
     if (res.status === 400) {
-      elNotConfigured.classList.remove("d-none");
+      elNotConfigured.classList.remove("hidden");
       return null;
     }
     if (!res.ok) {
@@ -105,18 +99,22 @@
       showError(data.detail || `Request failed (${res.status})`);
       return null;
     }
-    elNotConfigured.classList.add("d-none");
+    elNotConfigured.classList.add("hidden");
     return res.json();
   }
 
   // Tabs
-  document.querySelectorAll("#ig-tabs button").forEach((btn) => {
+  document.querySelectorAll(".ig-tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
-      document.querySelectorAll("#ig-tabs button").forEach((b) => b.classList.remove("active"));
-      btn.classList.add("active");
+      document.querySelectorAll(".ig-tab-btn").forEach((b) => {
+        b.classList.remove("bg-white/15", "text-white", "font-medium");
+        b.classList.add("text-slate-300");
+      });
+      btn.classList.add("bg-white/15", "text-white", "font-medium");
+      btn.classList.remove("text-slate-300");
       activeTab = btn.dataset.tab;
-      document.querySelectorAll(".ig-tab-pane").forEach((p) => p.classList.add("d-none"));
-      document.getElementById(`tab-${activeTab}`).classList.remove("d-none");
+      document.querySelectorAll(".ig-tab-pane").forEach((p) => p.classList.add("hidden"));
+      document.getElementById(`tab-${activeTab}`).classList.remove("hidden");
       refreshActiveTab();
     });
   });
@@ -124,18 +122,18 @@
   // Chats
   async function loadConversations() {
     const elList = document.getElementById("ig-conversations");
-    elList.innerHTML = '<div class="p-3 text-muted small">Loading...</div>';
+    elList.innerHTML = '<div class="p-4 text-xs text-slate-400">Loading...</div>';
     const data = await apiFetch("/conversations");
     if (!data) { elList.innerHTML = ""; return; }
     const convs = data.conversations || [];
-    elList.innerHTML = convs.length ? "" : '<div class="p-3 text-muted small">No conversations found.</div>';
+    elList.innerHTML = convs.length ? "" : '<div class="p-4 text-xs text-slate-400">No conversations found.</div>';
     convs.forEach((c) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "list-group-item list-group-item-action text-start";
+      btn.className = "w-full text-left px-4 py-3 hover:bg-white/5 transition";
       const name = c.participant?.username || c.id;
       const snippet = c.last_message?.text || "(attachment)";
-      btn.innerHTML = `<div class="fw-semibold"></div><div class="text-muted small text-truncate"></div>`;
+      btn.innerHTML = `<div class="text-xs font-semibold text-white"></div><div class="text-xs text-slate-400 truncate mt-0.5"></div>`;
       btn.children[0].textContent = name;
       btn.children[1].textContent = snippet;
       btn.onclick = () => selectConversation(c.id, c.participant?.id || "", name);
@@ -150,15 +148,14 @@
     document.getElementById("ig-reply-input").disabled = false;
     document.getElementById("ig-send-btn").disabled = false;
     const elMessages = document.getElementById("ig-messages");
-    elMessages.innerHTML = '<div class="text-muted small m-auto">Loading...</div>';
+    elMessages.innerHTML = '<div class="text-xs text-slate-400 m-auto">Loading...</div>';
     const data = await apiFetch(`/conversations/${encodeURIComponent(convId)}/messages`);
     if (!data) return;
     elMessages.innerHTML = "";
     (data.messages || []).forEach((m) => {
       const div = document.createElement("div");
       const isOut = m.direction === "outbound";
-      div.className = `p-2 rounded ${isOut ? "bg-primary text-white align-self-end" : "bg-light align-self-start"}`;
-      div.style.maxWidth = "75%";
+      div.className = `px-3 py-2 rounded-lg text-xs max-w-[75%] ${isOut ? "bg-indigo-600 text-white self-end" : "bg-white/10 text-slate-100 self-start"}`;
       div.textContent = m.text || "(attachment)";
       elMessages.appendChild(div);
     });
@@ -184,16 +181,16 @@
   // Comments
   async function loadMedia() {
     const elList = document.getElementById("ig-media-list");
-    elList.innerHTML = '<div class="p-3 text-muted small">Loading...</div>';
+    elList.innerHTML = '<div class="p-4 text-xs text-slate-400">Loading...</div>';
     const data = await apiFetch("/media");
     if (!data) { elList.innerHTML = ""; return; }
     const items = data.media || [];
-    elList.innerHTML = items.length ? "" : '<div class="p-3 text-muted small">No media found.</div>';
+    elList.innerHTML = items.length ? "" : '<div class="p-4 text-xs text-slate-400">No media found.</div>';
     items.forEach((m) => {
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "list-group-item list-group-item-action text-start";
-      btn.innerHTML = `<div class="fw-semibold text-truncate"></div><div class="text-muted small"></div>`;
+      btn.className = "w-full text-left px-4 py-3 hover:bg-white/5 transition";
+      btn.innerHTML = `<div class="text-xs font-semibold text-white truncate"></div><div class="text-xs text-slate-400 mt-0.5"></div>`;
       btn.children[0].textContent = m.caption || m.id;
       btn.children[1].textContent = `${m.media_type || "POST"} • ${m.comments_count ?? 0} comments`;
       btn.onclick = () => loadComments(m.id, m.caption || m.id);
@@ -204,22 +201,22 @@
   async function loadComments(mediaId, title) {
     document.getElementById("ig-comments-title").textContent = title;
     const elList = document.getElementById("ig-comments-list");
-    elList.innerHTML = '<div class="p-3 text-muted small">Loading...</div>';
+    elList.innerHTML = '<div class="p-4 text-xs text-slate-400">Loading...</div>';
     const data = await apiFetch(`/media/${encodeURIComponent(mediaId)}/comments`);
     if (!data) return;
     const comments = data.comments || [];
-    elList.innerHTML = comments.length ? "" : '<div class="p-3 text-muted small">No comments.</div>';
+    elList.innerHTML = comments.length ? "" : '<div class="p-4 text-xs text-slate-400">No comments.</div>';
     comments.forEach((c) => {
       const row = document.createElement("div");
-      row.className = "list-group-item";
+      row.className = "p-4 space-y-1";
       const header = document.createElement("div");
-      header.className = "d-flex justify-content-between align-items-center mb-1";
-      header.innerHTML = `<strong></strong><div class="btn-group btn-group-sm"></div>`;
+      header.className = "flex justify-between items-center";
+      header.innerHTML = `<strong class="text-xs text-white"></strong><div class="flex gap-1"></div>`;
       header.querySelector("strong").textContent = c.username || "user";
-      const actions = header.querySelector(".btn-group");
+      const actions = header.querySelector("div");
 
       const replyBtn = document.createElement("button");
-      replyBtn.className = "btn btn-outline-primary";
+      replyBtn.className = "px-2 py-1 text-[11px] rounded border border-indigo-400/40 text-indigo-300 hover:bg-indigo-500/10";
       replyBtn.textContent = "Reply";
       replyBtn.onclick = async () => {
         const msg = prompt("Reply to comment:");
@@ -233,7 +230,7 @@
       };
 
       const hideBtn = document.createElement("button");
-      hideBtn.className = "btn btn-outline-secondary";
+      hideBtn.className = "px-2 py-1 text-[11px] rounded border border-white/15 text-slate-300 hover:bg-white/5";
       hideBtn.textContent = c.hidden ? "Unhide" : "Hide";
       hideBtn.onclick = async () => {
         await apiFetch(`/comments/${encodeURIComponent(c.id)}/hide`, {
@@ -244,7 +241,7 @@
       };
 
       const delBtn = document.createElement("button");
-      delBtn.className = "btn btn-outline-danger";
+      delBtn.className = "px-2 py-1 text-[11px] rounded border border-rose-400/40 text-rose-300 hover:bg-rose-500/10";
       delBtn.textContent = "Delete";
       delBtn.onclick = async () => {
         if (confirm("Delete this comment?")) {
@@ -255,6 +252,7 @@
 
       actions.append(replyBtn, hideBtn, delBtn);
       const body = document.createElement("div");
+      body.className = "text-xs text-slate-300";
       body.textContent = c.text || "";
       row.append(header, body);
       elList.appendChild(row);
@@ -264,18 +262,18 @@
   // Insights
   async function loadInsights() {
     const grid = document.getElementById("ig-insights-grid");
-    grid.innerHTML = '<div class="col-12 text-muted small">Loading...</div>';
+    grid.innerHTML = '<div class="col-span-3 text-xs text-slate-400">Loading...</div>';
     const data = await apiFetch("/insights");
     if (!data) { grid.innerHTML = ""; return; }
     const metrics = data.insights || [];
-    grid.innerHTML = metrics.length ? "" : '<div class="col-12 text-muted small">No insights available.</div>';
+    grid.innerHTML = metrics.length ? "" : '<div class="col-span-3 text-xs text-slate-400">No insights available.</div>';
     metrics.forEach((m) => {
       const val = (m.values && m.values[m.values.length - 1]?.value) ?? "-";
       const col = document.createElement("div");
-      col.className = "col-md-4";
-      col.innerHTML = `<div class="card"><div class="card-body"><div class="text-muted small"></div><div class="h2 mb-0"></div></div></div>`;
-      col.querySelector(".text-muted").textContent = m.title || m.name;
-      col.querySelector(".h2").textContent = String(val);
+      col.className = "rounded-lg border border-white/10 bg-white/[0.02] p-4";
+      col.innerHTML = `<div class="text-xs text-slate-400"></div><div class="text-2xl font-semibold text-white mt-1"></div>`;
+      col.children[0].textContent = m.title || m.name;
+      col.children[1].textContent = String(val);
       grid.appendChild(col);
     });
   }
@@ -283,17 +281,17 @@
   // Tags
   async function loadTags() {
     const grid = document.getElementById("ig-tags-grid");
-    grid.innerHTML = '<div class="col-12 text-muted small">Loading...</div>';
+    grid.innerHTML = '<div class="col-span-3 text-xs text-slate-400">Loading...</div>';
     const data = await apiFetch("/tags");
     if (!data) { grid.innerHTML = ""; return; }
     const tags = data.tags || [];
-    grid.innerHTML = tags.length ? "" : '<div class="col-12 text-muted small">No mentions or tags found.</div>';
+    grid.innerHTML = tags.length ? "" : '<div class="col-span-3 text-xs text-slate-400">No mentions or tags found.</div>';
     tags.forEach((t) => {
       const col = document.createElement("div");
-      col.className = "col-md-4";
-      col.innerHTML = `<div class="card"><div class="card-body"><div class="fw-semibold"></div><div class="small text-muted my-1"></div></div></div>`;
-      col.querySelector(".fw-semibold").textContent = t.username ? `@${t.username}` : t.id;
-      col.querySelector(".small").textContent = t.caption || "(no caption)";
+      col.className = "rounded-lg border border-white/10 bg-white/[0.02] p-4";
+      col.innerHTML = `<div class="text-xs font-semibold text-white"></div><div class="text-xs text-slate-400 mt-1"></div>`;
+      col.children[0].textContent = t.username ? `@${t.username}` : t.id;
+      col.children[1].textContent = t.caption || "(no caption)";
       grid.appendChild(col);
     });
   }
