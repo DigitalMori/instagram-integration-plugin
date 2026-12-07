@@ -1,5 +1,6 @@
 """Meta Graph API client for Instagram (Messaging, Comments, Insights, Tags/Mentions)."""
 
+import re
 from typing import Any, Dict, List, Optional, Protocol
 
 import httpx
@@ -8,6 +9,8 @@ from app.plugins.instagram_integration.config import InstagramConfig
 
 GRAPH_BASE_URL = "https://graph.facebook.com"
 TIMEOUT_SECONDS = 30.0
+# Graph object IDs are a single path segment: no "/", ".", "?", "#" or "%".
+_GRAPH_ID = re.compile(r"[A-Za-z0-9_=-]{1,512}")
 
 
 class InstagramApiError(Exception):
@@ -16,6 +19,13 @@ class InstagramApiError(Exception):
     def __init__(self, message: str, status_code: int = 502):
         super().__init__(message)
         self.status_code = status_code
+
+
+def _graph_id(value: str) -> str:
+    """Reject IDs that could redirect a request to another Graph API endpoint."""
+    if not _GRAPH_ID.fullmatch(value or ""):
+        raise InstagramApiError("Invalid Instagram object ID.", status_code=422)
+    return value
 
 
 class IInstagramClient(Protocol):
@@ -62,17 +72,18 @@ class InstagramMessagingClient:
         json_body: Optional[Dict[str, Any]] = None,
     ) -> Dict[str, Any]:
         query = dict(params or {})
-        query["access_token"] = self._config.access_token
+        # SECURITY: header, never the query string: URLs end up in HTTP client and proxy logs.
+        headers = {"Authorization": f"Bearer {self._config.access_token}"}
         url = self._url(path)
 
         try:
             if self._http_client is not None:
-                response = self._http_client.request(method, url, params=query, json=json_body, timeout=self._timeout)
+                response = self._http_client.request(method, url, params=query, json=json_body, headers=headers, timeout=self._timeout)
             else:
                 with httpx.Client(timeout=self._timeout) as client:
-                    response = client.request(method, url, params=query, json=json_body)
+                    response = client.request(method, url, params=query, json=json_body, headers=headers)
         except httpx.HTTPError as exc:
-            raise InstagramApiError(f"Network error contacting Meta Graph API: {exc}", status_code=502) from exc
+            raise InstagramApiError("Network error contacting Meta Graph API.", status_code=502) from exc
 
         try:
             payload = response.json()
@@ -84,7 +95,9 @@ class InstagramMessagingClient:
             msg = err.get("message") if isinstance(err, dict) else None
             raise InstagramApiError(
                 msg or f"Meta Graph API error (HTTP {response.status_code})",
-                status_code=response.status_code if 400 <= response.status_code < 500 else 502,
+                # Meta's 400/401/403 are not the caller's: passed on, the backoffice would read them
+                # as "plugin not configured" or as a problem with the user's own session.
+                status_code=429 if response.status_code == 429 else 502,
             )
 
         return payload if isinstance(payload, dict) else {}
@@ -109,7 +122,7 @@ class InstagramMessagingClient:
         }
         if after:
             params["after"] = after
-        return self._request("GET", f"{conversation_id}/messages", params=params)
+        return self._request("GET", f"{_graph_id(conversation_id)}/messages", params=params)
 
     def send_message(self, recipient_id: str, text: str) -> Dict[str, Any]:
         body = {
@@ -132,16 +145,16 @@ class InstagramMessagingClient:
             "fields": "id,text,username,timestamp,hidden,like_count,from",
             "limit": max(1, min(limit, 100)),
         }
-        return self._request("GET", f"{media_id}/comments", params=params)
+        return self._request("GET", f"{_graph_id(media_id)}/comments", params=params)
 
     def reply_to_comment(self, comment_id: str, message: str) -> Dict[str, Any]:
-        return self._request("POST", f"{comment_id}/replies", params={"message": message})
+        return self._request("POST", f"{_graph_id(comment_id)}/replies", params={"message": message})
 
     def hide_comment(self, comment_id: str, hide: bool = True) -> Dict[str, Any]:
-        return self._request("POST", comment_id, params={"hide": str(hide).lower()})
+        return self._request("POST", _graph_id(comment_id), params={"hide": str(hide).lower()})
 
     def delete_comment(self, comment_id: str) -> Dict[str, Any]:
-        return self._request("DELETE", comment_id)
+        return self._request("DELETE", _graph_id(comment_id))
 
     # ---- Insights ----
     def get_account_insights(self, metrics: List[str], period: str = "day") -> Dict[str, Any]:
@@ -153,7 +166,7 @@ class InstagramMessagingClient:
 
     def get_media_insights(self, media_id: str, metrics: List[str]) -> Dict[str, Any]:
         params = {"metric": ",".join(metrics)}
-        return self._request("GET", f"{media_id}/insights", params=params)
+        return self._request("GET", f"{_graph_id(media_id)}/insights", params=params)
 
     # ---- Mentions & Tags ----
     def list_tags(self, limit: int = 25) -> Dict[str, Any]:

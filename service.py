@@ -1,5 +1,8 @@
 """Application service for Instagram (Chats, Comments, Insights, Tags/Mentions, Webhooks)."""
 
+import logging
+import threading
+from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -8,6 +11,7 @@ from app.plugins.instagram_integration.config import InstagramConfig
 from app.plugins.instagram_integration.core_adapter import CoreInstagramGateway
 from app.plugins.instagram_integration.instagram_client import (
     IInstagramClient,
+    InstagramApiError,
     InstagramMessagingClient,
 )
 from app.plugins.instagram_integration.webhook import (
@@ -18,6 +22,30 @@ from app.plugins.instagram_integration.webhook import (
 
 DEFAULT_ACCOUNT_METRICS = ["impressions", "reach", "profile_views"]
 DEFAULT_MEDIA_METRICS = ["impressions", "reach", "saved", "shares"]
+MAX_REMEMBERED_EVENTS = 10_000
+MAX_MESSAGE_LENGTH = 1000
+MAX_COMMENT_LENGTH = 2200
+
+logger = logging.getLogger(__name__)
+
+
+class RecentEvents:
+    """Bounded, thread-safe memory of handled webhook event IDs (per process, lost on restart)."""
+
+    def __init__(self, capacity: int = MAX_REMEMBERED_EVENTS) -> None:
+        self._capacity = capacity
+        self._ids: "OrderedDict[str, None]" = OrderedDict()
+        self._lock = threading.Lock()
+
+    def claim(self, event_id: str) -> bool:
+        """True the first time an ID is seen."""
+        with self._lock:
+            if event_id in self._ids:
+                return False
+            self._ids[event_id] = None
+            if len(self._ids) > self._capacity:
+                self._ids.popitem(last=False)
+            return True
 
 
 class InstagramNotConfiguredError(Exception):
@@ -34,6 +62,7 @@ class InstagramChatService:
     ) -> None:
         self._gateway = gateway or CoreInstagramGateway()
         self._client_factory = client_factory or (lambda cfg: InstagramMessagingClient(cfg))
+        self._handled = RecentEvents()
 
     def status(self, session: Session) -> Dict[str, Any]:
         cfg = self._gateway.config(session)
@@ -115,6 +144,8 @@ class InstagramChatService:
             raise ValueError("Reply text cannot be empty.")
         if not (recipient_id or "").strip():
             raise ValueError("Recipient ID is required.")
+        if len(clean_text) > MAX_MESSAGE_LENGTH:
+            raise ValueError("Reply text is too long.")
         _, client = self._client(session)
         return client.send_message(recipient_id.strip(), clean_text)
 
@@ -133,6 +164,8 @@ class InstagramChatService:
         clean = (message or "").strip()
         if not clean:
             raise ValueError("Comment reply cannot be empty.")
+        if len(clean) > MAX_COMMENT_LENGTH:
+            raise ValueError("Comment reply is too long.")
         _, client = self._client(session)
         return client.reply_to_comment(comment_id, clean)
 
@@ -183,10 +216,19 @@ class InstagramChatService:
             client = self._client_factory(cfg)
             for ev in events:
                 if ev["type"] == "message" and ev.get("sender_id"):
-                    client.send_message(ev["sender_id"], cfg.auto_reply_message)
-                    auto_replies += 1
+                    send, target, event_id = client.send_message, ev["sender_id"], ev.get("message_id")
                 elif ev["type"] == "comment" and ev.get("comment_id"):
-                    client.reply_to_comment(ev["comment_id"], cfg.auto_reply_message)
+                    send, target, event_id = client.reply_to_comment, ev["comment_id"], ev["comment_id"]
+                else:
+                    continue
+                # Meta redelivers events: claim before sending, so a reply goes out at most once.
+                if event_id and not self._handled.claim(f"{ev['type']}:{event_id}"):
+                    continue
+                try:
+                    send(target, cfg.auto_reply_message)
                     auto_replies += 1
+                except InstagramApiError as exc:
+                    # A non-2xx answer would make Meta redeliver the whole batch.
+                    logger.warning("Instagram auto-reply failed: %s", exc)
 
         return {"received": len(events), "auto_replies": auto_replies, "events": events}

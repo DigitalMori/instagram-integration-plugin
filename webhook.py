@@ -9,16 +9,16 @@ def verify_webhook_challenge(mode: str, token: str, challenge: str, expected_tok
     """Validate Meta's hub.mode / hub.verify_token challenge and return hub.challenge."""
     if not expected_token:
         raise PermissionError("Webhook verify token is not configured.")
-    if mode != "subscribe" or not hmac.compare_digest(token or "", expected_token):
+    if mode != "subscribe" or not hmac.compare_digest((token or "").encode("utf-8"), expected_token.encode("utf-8")):
         raise PermissionError("Invalid webhook verification token.")
     return challenge
 
 
 def verify_signature(payload_bytes: bytes, signature_header: str, app_secret: str) -> bool:
-    """Verify X-Hub-Signature-256 header when app_secret is configured."""
+    """Verify X-Hub-Signature-256. Fails closed: without an app secret nothing can be authenticated."""
     if not app_secret:
-        return True
-    if not signature_header or not signature_header.startswith("sha256="):
+        return False
+    if not signature_header or not signature_header.startswith("sha256=") or not signature_header.isascii():
         return False
     expected = "sha256=" + hmac.new(
         app_secret.encode("utf-8"),
@@ -31,6 +31,8 @@ def verify_signature(payload_bytes: bytes, signature_header: str, app_secret: st
 def parse_webhook_events(payload: Dict[str, Any], account_id: str = "") -> List[Dict[str, Any]]:
     """Extract normalized DM, comment, and mention events from a Meta webhook payload."""
     events: List[Dict[str, Any]] = []
+    if not isinstance(payload, dict):
+        return events
     for entry in payload.get("entry") or []:
         # Direct messages (messaging[])
         for msg_event in entry.get("messaging") or []:

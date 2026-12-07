@@ -5,6 +5,7 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
+from app.core.security import is_sensitive_key
 from app.plugins.instagram_integration.config import (
     ACCESS_TOKEN_KEY,
     ACCOUNT_ID_KEY,
@@ -30,6 +31,18 @@ from app.plugins.instagram_integration.webhook import (
 )
 
 
+def _sign(body: bytes) -> str:
+    return "sha256=" + hmac.new(b"app_sec", body, hashlib.sha256).hexdigest()
+
+
+def test_webhook_rejected_without_app_secret():
+    gateway = MagicMock()
+    gateway.config.return_value = InstagramConfig(account_id="17841400008460056", access_token="tok")
+    service = InstagramChatService(gateway=gateway)
+    with pytest.raises(PermissionError):
+        service.handle_webhook(MagicMock(), raw_body=b"{}", signature=_sign(b"{}"), payload={})
+
+
 def test_config_from_settings_valid():
     cfg = InstagramConfig.from_settings(
         {
@@ -50,6 +63,10 @@ def test_config_from_settings_valid():
     assert cfg.api_ready is True
 
 
+def test_verify_token_key_is_treated_as_secret_by_core():
+    assert is_sensitive_key(WEBHOOK_VERIFY_TOKEN_KEY)
+
+
 def test_config_from_settings_invalid_account_id():
     cfg = InstagramConfig.from_settings({ACCOUNT_ID_KEY: "abc", ACCESS_TOKEN_KEY: "tok"})
     assert cfg.account_id == ""
@@ -59,6 +76,8 @@ def test_config_from_settings_invalid_account_id():
 def test_client_messaging_comments_insights_and_tags():
     def handler(request: httpx.Request) -> httpx.Response:
         path = request.url.path
+        assert request.headers["Authorization"] == "Bearer tok"
+        assert "access_token" not in str(request.url)
         if request.method == "GET" and path.endswith("/conversations"):
             return httpx.Response(200, json={"data": [{"id": "conv_1"}]})
         if request.method == "POST" and path.endswith("/messages"):
@@ -94,6 +113,23 @@ def test_client_messaging_comments_insights_and_tags():
         assert client.list_tags()["data"][0]["id"] == "tag_1"
 
 
+@pytest.mark.parametrize("bad_id", ["", "..", "a/b", "me?fields=x", "a#b", "%2e%2e"])
+def test_client_rejects_ids_that_change_the_endpoint(bad_id):
+    http_client = MagicMock()
+    client = InstagramMessagingClient(InstagramConfig(access_token="tok"), http_client=http_client)
+    for call in (
+        client.get_conversation_messages,
+        client.list_comments,
+        client.hide_comment,
+        client.delete_comment,
+        lambda i: client.get_media_insights(i, ["reach"]),
+        lambda i: client.reply_to_comment(i, "x"),
+    ):
+        with pytest.raises(InstagramApiError):
+            call(bad_id)
+    http_client.request.assert_not_called()
+
+
 def test_client_raises_on_graph_error():
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"error": {"message": "Invalid OAuth access token"}})
@@ -102,8 +138,17 @@ def test_client_raises_on_graph_error():
     cfg = InstagramConfig(account_id="17841400008460056", access_token="bad", graph_version="v24.0")
     with httpx.Client(transport=transport) as http_client:
         client = InstagramMessagingClient(cfg, http_client=http_client)
-        with pytest.raises(InstagramApiError, match="Invalid OAuth access token"):
+        with pytest.raises(InstagramApiError, match="Invalid OAuth access token") as error:
             client.list_conversations()
+        assert error.value.status_code == 502
+
+
+def test_service_rejects_oversized_texts():
+    service = InstagramChatService(gateway=MagicMock())
+    with pytest.raises(ValueError):
+        service.send_reply(MagicMock(), recipient_id="1", text="x" * 1001)
+    with pytest.raises(ValueError):
+        service.reply_to_comment(MagicMock(), comment_id="1", message="x" * 2201)
 
 
 def test_service_raises_when_not_configured():
@@ -170,6 +215,7 @@ def test_webhook_auto_reply_for_dm_and_comment():
     gateway.config.return_value = InstagramConfig(
         account_id="17841400008460056",
         access_token="tok",
+        app_secret="app_sec",
         auto_reply_enabled=True,
         auto_reply_message="Grazie! Ti rispondiamo subito.",
     )
@@ -193,17 +239,37 @@ def test_webhook_auto_reply_for_dm_and_comment():
             }
         ]
     }
-    result = service.handle_webhook(MagicMock(), raw_body=b"{}", signature="", payload=payload)
+    result = service.handle_webhook(MagicMock(), raw_body=b"{}", signature=_sign(b"{}"), payload=payload)
     assert result["received"] == 3
     assert result["auto_replies"] == 2
     fake_client.send_message.assert_called_once_with("user_55", "Grazie! Ti rispondiamo subito.")
     fake_client.reply_to_comment.assert_called_once_with("c_10", "Grazie! Ti rispondiamo subito.")
 
+    redelivered = service.handle_webhook(MagicMock(), raw_body=b"{}", signature=_sign(b"{}"), payload=payload)
+    assert redelivered["auto_replies"] == 0
+
+
+def test_webhook_send_failure_does_not_stop_the_batch():
+    gateway = MagicMock()
+    gateway.config.return_value = InstagramConfig(
+        account_id="17841400008460056", access_token="tok", app_secret="app_sec",
+        auto_reply_enabled=True, auto_reply_message="Ciao",
+    )
+    fake_client = MagicMock()
+    fake_client.send_message.side_effect = [InstagramApiError("blocked"), {}]
+    service = InstagramChatService(gateway=gateway, client_factory=lambda _cfg: fake_client)
+    payload = {"entry": [{"messaging": [
+        {"sender": {"id": "1"}, "message": {"mid": "a"}},
+        {"sender": {"id": "2"}, "message": {"mid": "b"}},
+    ]}]}
+    result = service.handle_webhook(MagicMock(), raw_body=b"{}", signature=_sign(b"{}"), payload=payload)
+    assert result["auto_replies"] == 1
+
 
 def test_plugin_contract():
     plugin = InstagramIntegrationPlugin()
     assert plugin.id == "instagram_integration"
-    assert plugin.version == "1.1.0"
+    assert plugin.version == "1.2.0"
     assert plugin.get_api_router() is not None
     assert len(plugin.get_permissions()) == 1
     assert len(plugin.get_navigation_items()) == 1

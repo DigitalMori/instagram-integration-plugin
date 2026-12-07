@@ -3,6 +3,7 @@
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Body, Depends, Header, HTTPException, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import PlainTextResponse
 from sqlalchemy.orm import Session
 
@@ -30,7 +31,7 @@ def get_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
 @router.get("/conversations", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
 def list_conversations(
     limit: int = Query(25, ge=1, le=50),
-    after: Optional[str] = Query(None),
+    after: Optional[str] = Query(None, max_length=1024),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:
@@ -48,7 +49,7 @@ def list_conversations(
 def get_conversation_messages(
     conversation_id: str,
     limit: int = Query(25, ge=1, le=50),
-    after: Optional[str] = Query(None),
+    after: Optional[str] = Query(None, max_length=1024),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:
@@ -122,7 +123,9 @@ def reply_to_comment(
 def hide_comment(
     comment_id: str, payload: Dict[str, Any] = Body(default={}), db: Session = Depends(get_db)
 ) -> Dict[str, Any]:
-    hide = bool(payload.get("hide", True))
+    hide = payload.get("hide", True)
+    if not isinstance(hide, bool):  # bool("false") is True
+        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="'hide' must be a boolean.")
     try:
         return {"ok": True, "result": _service.hide_comment(db, comment_id=comment_id, hide=hide)}
     except InstagramNotConfiguredError as exc:
@@ -144,8 +147,8 @@ def delete_comment(comment_id: str, db: Session = Depends(get_db)) -> Dict[str, 
 # ---- Insights ----
 @router.get("/insights", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
 def get_account_insights(
-    period: str = Query("day"),
-    metrics: Optional[List[str]] = Query(None),
+    period: str = Query("day", pattern="^[a-z0-9_]{1,20}$"),
+    metrics: Optional[List[str]] = Query(None, max_length=20),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:
@@ -159,7 +162,7 @@ def get_account_insights(
 @router.get("/media/{media_id}/insights", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
 def get_media_insights(
     media_id: str,
-    metrics: Optional[List[str]] = Query(None),
+    metrics: Optional[List[str]] = Query(None, max_length=20),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:
@@ -208,8 +211,9 @@ async def receive_webhook(
     except ValueError:
         payload = {}
     try:
-        return _service.handle_webhook(db, raw_body=raw_body, signature=x_hub_signature_256, payload=payload)
+        # The service does blocking I/O (database, Graph API): keep it off the event loop.
+        return await run_in_threadpool(
+            _service.handle_webhook, db, raw_body=raw_body, signature=x_hub_signature_256, payload=payload
+        )
     except PermissionError as exc:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
-    except InstagramApiError as exc:
-        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
