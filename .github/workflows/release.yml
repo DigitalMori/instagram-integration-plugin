@@ -1,0 +1,82 @@
+# Release for the ZenShop Workshop (signature format 4: the Workshop imports a tag of this public repository).
+#
+# Every push to main reads `version` in plugin.py. When tag vX.Y.Z does not exist yet, it creates the tag and the GitHub release "instagram_integration X.Y.Z" on the pushed
+# commit. Otherwise it does nothing. Versions are immutable on the Workshop: to release, bump `version`
+# in plugin.py and push.
+#
+# After the release: ZenShop Workshop > Dashboard > Import tag vX.Y.Z. The Workshop pins the tag to its
+# commit, packages the repository, and countersigns it once an administrator approves it. There is no
+# author key and nothing is signed here.
+#
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  PLUGIN_PACKAGE: instagram_integration  # folder name under app/plugins/ and Workshop plugin id
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      release: ${{ steps.version.outputs.release }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Is this version already released?
+        id: version
+        run: |
+          version=$(sed -n 's/^ *version = "\(.*\)"/\1/p' plugin.py | head -1)
+          plugin_id=$(sed -n 's/^ *id = "\(.*\)"/\1/p' plugin.py | head -1)
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error file=plugin.py::version '$version' is not X.Y.Z"
+            exit 1
+          fi
+          if [ "$plugin_id" != "$PLUGIN_PACKAGE" ]; then
+            echo "::error file=plugin.py::plugin id '$plugin_id' does not match PLUGIN_PACKAGE '$PLUGIN_PACKAGE'"
+            exit 1
+          fi
+          if [ ! -f LICENSE ]; then
+            echo "::error::the Workshop only publishes repositories with a licence GitHub recognises (LICENSE missing)"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version already exists: nothing to release (bump the version in plugin.py)."
+            echo "release=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "v$version not released yet: releasing."
+            echo "release=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  release:
+    needs: check
+    if: needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          notes=$(printf '%s plugin for ZenShop, version %s.\n\nInstall it from the ZenShop Workshop: the store verifies the Workshop signature before installing it. Licensed under AGPL-3.0.' \
+            "$PLUGIN_PACKAGE" "$VERSION")
+          gh release create "v$VERSION" \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "$PLUGIN_PACKAGE $VERSION" \
+            --notes "$notes"
