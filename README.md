@@ -18,6 +18,27 @@ Connects ZenShop to the **Instagram Graph API** so you can manage Direct chats, 
 3. Your **Instagram Account ID** and a **Page / System User Access Token**.
 4. For webhooks, the **Meta App Secret**. Without it every incoming webhook is rejected.
 
+## Webhook setup
+
+1. In the plugin settings, enter the **Meta App Secret** and a **Webhook verify token** of your choice (a long random string).
+2. In the Meta App Webhooks page, set the callback URL to `https://<your-store>/api/v1/plugins/instagram_integration/webhook` and enter the same verify token.
+3. Subscribe to the `messages`, `comments` and `mentions` fields.
+4. Optional: enable **webhook auto-reply** and write the message.
+
+## Upgrading to 1.2.0
+
+- Enter the **Meta App Secret**: webhooks are now rejected without it.
+- Enter the **Webhook verify token** again. The setting is now `instagram_webhook_verify_secret`; the old `instagram_webhook_verify_token` value is no longer read and stays unencrypted in the database until you delete it.
+- If you used an earlier version with a real access token, generate a new one: the old versions sent it in the request URL, which can end up in logs.
+
+## Security notes
+
+- Incoming webhooks must carry a valid `X-Hub-Signature-256`.
+- The access token is sent to Meta in the `Authorization` header.
+- Instagram object IDs are validated before a request URL is built.
+- Redelivered webhook events do not get a second auto-reply. This memory is per process and is lost on restart.
+- A failed auto-reply is logged and not retried.
+
 ## Release
 
 Pushing a new `version` in `plugin.py` to `main` triggers `.github/workflows/release.yml`, which creates the GitHub tag and release for the ZenShop Workshop.
