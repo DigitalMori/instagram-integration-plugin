@@ -1,0 +1,172 @@
+{% extends "backoffice/base.jinja2" %}
+
+{% block title %}Instagram Chats{% endblock %}
+
+{% block content %}
+<div class="container-xl py-4">
+  <div class="d-flex justify-content-between align-items-center mb-3">
+    <div>
+      <h2 class="page-title mb-0"><i class="ti ti-brand-instagram me-2"></i>Instagram Chats</h2>
+      <div class="text-muted small">View and reply to Instagram Direct messages</div>
+    </div>
+    <button id="ig-refresh-btn" class="btn btn-outline-primary btn-sm">
+      <i class="ti ti-refresh me-1"></i>Refresh
+    </button>
+  </div>
+
+  <div id="ig-not-configured" class="alert alert-warning d-none">
+    Instagram Integration is not configured yet. Set your <strong>Instagram Account ID</strong> and
+    <strong>Instagram Access Token</strong> in <a href="/backoffice/plugins">Plugins &rarr; Settings</a>.
+  </div>
+
+  <div id="ig-error" class="alert alert-danger d-none"></div>
+
+  <div class="row g-3">
+    <div class="col-md-4">
+      <div class="card" style="height: 600px; overflow-y: auto;">
+        <div class="card-header fw-bold">Conversations</div>
+        <div id="ig-conversations" class="list-group list-group-flush">
+          <div class="p-3 text-muted small">Loading...</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="col-md-8">
+      <div class="card d-flex flex-column" style="height: 600px;">
+        <div class="card-header d-flex justify-content-between align-items-center">
+          <span id="ig-active-title" class="fw-bold">Select a conversation</span>
+        </div>
+        <div id="ig-messages" class="card-body flex-grow-1 overflow-auto d-flex flex-column gap-2">
+          <div class="text-muted small m-auto">Choose a conversation on the left to view messages.</div>
+        </div>
+        <div class="card-footer">
+          <form id="ig-reply-form" class="d-flex gap-2">
+            <input id="ig-reply-input" type="text" class="form-control" placeholder="Type a reply..." disabled />
+            <button id="ig-send-btn" type="submit" class="btn btn-primary" disabled>Send</button>
+          </form>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const API = "/api/v1/plugins/instagram_integration";
+  let activeConversationId = null;
+  let activeRecipientId = null;
+
+  const elNotConfigured = document.getElementById("ig-not-configured");
+  const elError = document.getElementById("ig-error");
+  const elConvList = document.getElementById("ig-conversations");
+  const elMessages = document.getElementById("ig-messages");
+  const elActiveTitle = document.getElementById("ig-active-title");
+  const elReplyInput = document.getElementById("ig-reply-input");
+  const elSendBtn = document.getElementById("ig-send-btn");
+  const elReplyForm = document.getElementById("ig-reply-form");
+  const elRefreshBtn = document.getElementById("ig-refresh-btn");
+
+  function showError(msg) {
+    elError.textContent = msg;
+    elError.classList.remove("d-none");
+  }
+
+  function clearError() {
+    elError.classList.add("d-none");
+  }
+
+  async function loadConversations() {
+    clearError();
+    elConvList.innerHTML = '<div class="p-3 text-muted small">Loading...</div>';
+    const res = await fetch(`${API}/conversations`);
+    if (res.status === 400) {
+      elNotConfigured.classList.remove("d-none");
+      elConvList.innerHTML = "";
+      return;
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showError(data.detail || "Failed to load conversations.");
+      elConvList.innerHTML = "";
+      return;
+    }
+    elNotConfigured.classList.add("d-none");
+    const data = await res.json();
+    const convs = data.conversations || [];
+    if (!convs.length) {
+      elConvList.innerHTML = '<div class="p-3 text-muted small">No conversations found.</div>';
+      return;
+    }
+    elConvList.innerHTML = "";
+    convs.forEach((c) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "list-group-item list-group-item-action text-start";
+      const name = c.participant?.username || c.id;
+      const snippet = c.last_message?.text || "(attachment)";
+      btn.innerHTML = `<div class="fw-semibold">${name}</div><div class="text-muted small text-truncate">${snippet}</div>`;
+      btn.onclick = () => selectConversation(c.id, c.participant?.id || "", name);
+      elConvList.appendChild(btn);
+    });
+  }
+
+  async function selectConversation(convId, recipientId, title) {
+    activeConversationId = convId;
+    activeRecipientId = recipientId;
+    elActiveTitle.textContent = title;
+    elReplyInput.disabled = false;
+    elSendBtn.disabled = false;
+    await loadMessages(convId);
+  }
+
+  async function loadMessages(convId) {
+    clearError();
+    elMessages.innerHTML = '<div class="text-muted small m-auto">Loading messages...</div>';
+    const res = await fetch(`${API}/conversations/${encodeURIComponent(convId)}/messages`);
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      showError(data.detail || "Failed to load messages.");
+      return;
+    }
+    const data = await res.json();
+    const msgs = data.messages || [];
+    elMessages.innerHTML = "";
+    msgs.forEach((m) => {
+      const div = document.createElement("div");
+      const isOut = m.direction === "outbound";
+      div.className = `p-2 rounded ${isOut ? "bg-primary text-white align-self-end" : "bg-light align-self-start"}`;
+      div.style.maxWidth = "75%";
+      div.textContent = m.text || "(attachment)";
+      elMessages.appendChild(div);
+    });
+    elMessages.scrollTop = elMessages.scrollHeight;
+  }
+
+  elReplyForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const text = elReplyInput.value.trim();
+    if (!text || !activeConversationId || !activeRecipientId) return;
+    elSendBtn.disabled = true;
+    try {
+      const res = await fetch(`${API}/conversations/${encodeURIComponent(activeConversationId)}/reply`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ recipient_id: activeRecipientId, text }),
+      });
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
+        showError(data.detail || "Failed to send reply.");
+        return;
+      }
+      elReplyInput.value = "";
+      await loadMessages(activeConversationId);
+    } finally {
+      elSendBtn.disabled = false;
+    }
+  });
+
+  elRefreshBtn.addEventListener("click", loadConversations);
+  loadConversations();
+})();
+</script>
+{% endblock %}
