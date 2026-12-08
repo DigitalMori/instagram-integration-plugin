@@ -161,6 +161,7 @@ class InstagramMessagingClient:
         params = {
             "metric": ",".join(metrics),
             "period": period,
+            "metric_type": "total_value",
         }
         return self._request("GET", f"{self._config.account_id}/insights", params=params)
 

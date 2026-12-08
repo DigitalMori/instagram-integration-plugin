@@ -268,7 +268,7 @@
     const metrics = data.insights || [];
     grid.innerHTML = metrics.length ? "" : '<div class="col-span-3 text-xs text-slate-400">No insights available.</div>';
     metrics.forEach((m) => {
-      const val = (m.values && m.values[m.values.length - 1]?.value) ?? "-";
+      const val = m.total_value?.value ?? (m.values && m.values[m.values.length - 1]?.value) ?? "-";
       const col = document.createElement("div");
       col.className = "rounded-lg border border-white/10 bg-white/[0.02] p-4";
       col.innerHTML = `<div class="text-xs text-slate-400"></div><div class="text-2xl font-semibold text-white mt-1"></div>`;
