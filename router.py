@@ -15,7 +15,7 @@ from app.plugins.instagram_integration.service import (
     InstagramNotConfiguredError,
 )
 
-API_PREFIX = "/api/v1/plugins/instagram_integration"
+API_PREFIX = "/instagram_integration"
 MANAGE_PERMISSION = "instagram_integration:manage"
 
 router = APIRouter(prefix=API_PREFIX, tags=["Instagram Integration"])
