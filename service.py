@@ -20,7 +20,7 @@ from app.plugins.instagram_integration.webhook import (
     verify_webhook_challenge,
 )
 
-DEFAULT_ACCOUNT_METRICS = ["impressions", "reach", "profile_views"]
+DEFAULT_ACCOUNT_METRICS = ["views", "reach", "profile_views"]
 DEFAULT_MEDIA_METRICS = ["impressions", "reach", "saved", "shares"]
 MAX_REMEMBERED_EVENTS = 10_000
 MAX_MESSAGE_LENGTH = 1000
