@@ -170,9 +170,9 @@ class InstagramMessagingClient:
         return self._request("GET", f"{_graph_id(media_id)}/insights", params=params)
 
     # ---- Mentions & Tags ----
-    def list_tags(self, limit: int = 25) -> Dict[str, Any]:
+    def list_tags(self, limit: int = 10) -> Dict[str, Any]:
         params = {
-            "fields": "id,caption,media_type,media_url,permalink,timestamp,username",
-            "limit": max(1, min(limit, 50)),
+            "fields": "id,caption,media_type,permalink,timestamp,username",
+            "limit": max(1, min(limit, 10)),
         }
         return self._request("GET", f"{self._config.account_id}/tags", params=params)
