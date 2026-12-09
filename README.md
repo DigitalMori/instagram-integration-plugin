@@ -36,7 +36,8 @@ Connects ZenShop to the **Instagram Graph API** so you can manage Direct chats, 
 - Incoming webhooks must carry a valid `X-Hub-Signature-256`.
 - The access token is sent to Meta in the `Authorization` header.
 - Instagram object IDs are validated before a request URL is built.
-- Redelivered webhook events do not get a second auto-reply. This memory is per process and is lost on restart.
+- Automatic replies are limited: one per event (redeliveries are ignored), one per person per hour and 100 per hour for the account. The counters live in ZenShop's shared store, so they hold across workers and restarts. An event without an id is never answered.
+- The webhook body is limited to 1 MB and is parsed only after its signature is verified.
 - A failed auto-reply is logged and not retried.
 
 ## Release

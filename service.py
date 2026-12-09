@@ -1,8 +1,7 @@
 """Application service for Instagram (Chats, Comments, Insights, Tags/Mentions, Webhooks)."""
 
+import json
 import logging
-import threading
-from collections import OrderedDict
 from typing import Any, Callable, Dict, List, Optional
 
 from sqlalchemy.orm import Session
@@ -14,6 +13,7 @@ from app.plugins.instagram_integration.instagram_client import (
     InstagramApiError,
     InstagramMessagingClient,
 )
+from app.plugins.instagram_integration.reply_guard import IReplyGuard, SharedReplyGuard
 from app.plugins.instagram_integration.webhook import (
     parse_webhook_events,
     verify_signature,
@@ -22,30 +22,10 @@ from app.plugins.instagram_integration.webhook import (
 
 DEFAULT_ACCOUNT_METRICS = ["views", "reach", "profile_views"]
 DEFAULT_MEDIA_METRICS = ["impressions", "reach", "saved", "shares"]
-MAX_REMEMBERED_EVENTS = 10_000
 MAX_MESSAGE_LENGTH = 1000
 MAX_COMMENT_LENGTH = 2200
 
 logger = logging.getLogger(__name__)
-
-
-class RecentEvents:
-    """Bounded, thread-safe memory of handled webhook event IDs (per process, lost on restart)."""
-
-    def __init__(self, capacity: int = MAX_REMEMBERED_EVENTS) -> None:
-        self._capacity = capacity
-        self._ids: "OrderedDict[str, None]" = OrderedDict()
-        self._lock = threading.Lock()
-
-    def claim(self, event_id: str) -> bool:
-        """True the first time an ID is seen."""
-        with self._lock:
-            if event_id in self._ids:
-                return False
-            self._ids[event_id] = None
-            if len(self._ids) > self._capacity:
-                self._ids.popitem(last=False)
-            return True
 
 
 class InstagramNotConfiguredError(Exception):
@@ -59,10 +39,11 @@ class InstagramChatService:
         self,
         gateway: Optional[CoreInstagramGateway] = None,
         client_factory: Optional[Callable[[InstagramConfig], IInstagramClient]] = None,
+        reply_guard: Optional[IReplyGuard] = None,
     ) -> None:
         self._gateway = gateway or CoreInstagramGateway()
         self._client_factory = client_factory or (lambda cfg: InstagramMessagingClient(cfg))
-        self._handled = RecentEvents()
+        self._guard = reply_guard or SharedReplyGuard()
 
     def status(self, session: Session) -> Dict[str, Any]:
         cfg = self._gateway.config(session)
@@ -204,11 +185,16 @@ class InstagramChatService:
         return verify_webhook_challenge(mode, token, challenge, cfg.webhook_verify_token)
 
     def handle_webhook(
-        self, session: Session, *, raw_body: bytes, signature: str, payload: Dict[str, Any]
+        self, session: Session, *, raw_body: bytes, signature: str, payload: Optional[Dict[str, Any]] = None
     ) -> Dict[str, Any]:
         cfg = self._gateway.config(session)
         if not verify_signature(raw_body, signature, cfg.app_secret):
-            raise PermissionError("Invalid X-Hub-Signature-256 header.")
+            raise PermissionError("Webhook verification failed.")
+        if payload is None:  # parsed only once the signature proved the body comes from Meta
+            try:
+                payload = json.loads(raw_body)
+            except ValueError:
+                payload = {}
 
         events = parse_webhook_events(payload, account_id=cfg.account_id)
         auto_replies = 0
@@ -221,8 +207,10 @@ class InstagramChatService:
                     send, target, event_id = client.reply_to_comment, ev["comment_id"], ev["comment_id"]
                 else:
                     continue
-                # Meta redelivers events: claim before sending, so a reply goes out at most once.
-                if event_id and not self._handled.claim(f"{ev['type']}:{event_id}"):
+                # Without an id an event cannot be told from its redelivery: never answer it.
+                if not event_id or not self._guard.claim_event(f"{ev['type']}:{event_id}"):
+                    continue
+                if not self._guard.allow_reply(str(ev.get("sender_id") or "")):
                     continue
                 try:
                     send(target, cfg.auto_reply_message)

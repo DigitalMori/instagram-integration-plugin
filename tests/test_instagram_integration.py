@@ -20,6 +20,7 @@ from app.plugins.instagram_integration.instagram_client import (
     InstagramMessagingClient,
 )
 from app.plugins.instagram_integration.plugin import InstagramIntegrationPlugin
+from app.plugins.instagram_integration.reply_guard import MemoryReplyGuard, SharedReplyGuard
 from app.plugins.instagram_integration.service import (
     InstagramChatService,
     InstagramNotConfiguredError,
@@ -189,7 +190,7 @@ def test_service_normalizes_conversations_and_messages():
             {"id": "m1", "message": "Ciao, è disponibile?", "from": {"id": "999", "username": "mario_rossi"}},
         ]
     }
-    service = InstagramChatService(gateway=gateway, client_factory=lambda _cfg: fake_client)
+    service = InstagramChatService(gateway=gateway, client_factory=lambda _cfg: fake_client, reply_guard=MemoryReplyGuard())
 
     convs = service.list_conversations(MagicMock())
     assert convs["conversations"][0]["participant"]["username"] == "mario_rossi"
@@ -220,7 +221,7 @@ def test_webhook_auto_reply_for_dm_and_comment():
         auto_reply_message="Grazie! Ti rispondiamo subito.",
     )
     fake_client = MagicMock()
-    service = InstagramChatService(gateway=gateway, client_factory=lambda _cfg: fake_client)
+    service = InstagramChatService(gateway=gateway, client_factory=lambda _cfg: fake_client, reply_guard=MemoryReplyGuard())
 
     payload = {
         "entry": [
@@ -257,7 +258,7 @@ def test_webhook_send_failure_does_not_stop_the_batch():
     )
     fake_client = MagicMock()
     fake_client.send_message.side_effect = [InstagramApiError("blocked"), {}]
-    service = InstagramChatService(gateway=gateway, client_factory=lambda _cfg: fake_client)
+    service = InstagramChatService(gateway=gateway, client_factory=lambda _cfg: fake_client, reply_guard=MemoryReplyGuard())
     payload = {"entry": [{"messaging": [
         {"sender": {"id": "1"}, "message": {"mid": "a"}},
         {"sender": {"id": "2"}, "message": {"mid": "b"}},
@@ -269,9 +270,93 @@ def test_webhook_send_failure_does_not_stop_the_batch():
 def test_plugin_contract():
     plugin = InstagramIntegrationPlugin()
     assert plugin.id == "instagram_integration"
-    assert plugin.version == "1.2.6"
+    assert plugin.version == "1.2.8"
     assert plugin.get_api_router() is not None
     assert len(plugin.get_permissions()) == 1
     assert len(plugin.get_navigation_items()) == 1
     assert len(plugin.get_backoffice_pages()) == 1
-    assert len(plugin.get_extra_settings_schema()) == 7
+    assert len(plugin.get_extra_settings_schema()) == 8
+
+
+# ---- automatic replies: one per event, one per person per hour, a cap per hour ------------------------------------
+
+
+def _auto_reply_service(guard, **config):
+    gateway = MagicMock()
+    gateway.config.return_value = InstagramConfig(
+        account_id="17841400008460056", access_token="tok", app_secret="app_sec",
+        auto_reply_enabled=True, auto_reply_message="Ciao", **config,
+    )
+    client = MagicMock()
+    return InstagramChatService(gateway=gateway, client_factory=lambda _cfg: client, reply_guard=guard), client
+
+
+def _dm(sender, mid):
+    return {"entry": [{"messaging": [{"sender": {"id": sender}, "message": {"mid": mid, "text": "hi"}}]}]}
+
+
+def _handle(service, payload):
+    return service.handle_webhook(MagicMock(), raw_body=b"{}", signature=_sign(b"{}"), payload=payload)
+
+
+def test_a_person_gets_one_automatic_reply_per_hour():
+    now = [1_000_000.0]
+    service, client = _auto_reply_service(MemoryReplyGuard(clock=lambda: now[0]))
+    assert _handle(service, _dm("spammer", "m1"))["auto_replies"] == 1
+    for index in range(2, 12):                      # ten more messages, each a new event
+        assert _handle(service, _dm("spammer", f"m{index}"))["auto_replies"] == 0
+    assert client.send_message.call_count == 1
+    now[0] += 3601
+    assert _handle(service, _dm("spammer", "m99"))["auto_replies"] == 1
+
+
+def test_the_account_has_an_hourly_cap_whoever_writes():
+    service, client = _auto_reply_service(MemoryReplyGuard(max_per_hour=2))
+    results = [_handle(service, _dm(f"user_{n}", f"m{n}"))["auto_replies"] for n in range(5)]
+    assert results == [1, 1, 0, 0, 0] and client.send_message.call_count == 2
+
+
+def test_events_without_an_id_are_never_answered():
+    service, client = _auto_reply_service(MemoryReplyGuard())
+    assert _handle(service, {"entry": [{"messaging": [{"sender": {"id": "u"}, "message": {"text": "no mid"}}]}]})["auto_replies"] == 0
+    client.send_message.assert_not_called()
+
+
+class _FakeStore:
+    """Behaves like the core's single-use store: ``claim`` is True the first time a key is seen."""
+
+    def __init__(self):
+        self.keys = set()
+
+    def claim(self, key, expires_at=None):
+        if key in self.keys:
+            return False
+        self.keys.add(key)
+        return True
+
+
+def test_shared_guard_uses_the_shared_store_with_short_keys():
+    store = _FakeStore()
+    guard = SharedReplyGuard(store=store, clock=lambda: 7200.0, max_per_hour=2)
+    long_mid = "m_" + "x" * 400
+    assert guard.claim_event(f"message:{long_mid}") and not guard.claim_event(f"message:{long_mid}")
+    assert guard.allow_reply("a") and not guard.allow_reply("a")
+    assert guard.allow_reply("b") and not guard.allow_reply("c")       # 2 slots per hour
+    assert all(len(key) < 80 for key in store.keys)
+    assert guard.allow_reply("") is False                              # no slot left, no sender to throttle
+
+
+def test_webhook_errors_do_not_reveal_the_configuration():
+    with pytest.raises(PermissionError) as unset:
+        verify_webhook_challenge("subscribe", "x", "1", "")
+    with pytest.raises(PermissionError) as wrong:
+        verify_webhook_challenge("subscribe", "é", "1", "secret")
+    assert str(unset.value) == str(wrong.value) == "Webhook verification failed."
+
+
+def test_signature_is_checked_before_the_body_is_parsed():
+    service, client = _auto_reply_service(MemoryReplyGuard())
+    with pytest.raises(PermissionError):
+        service.handle_webhook(MagicMock(), raw_body=b"not json at all", signature="sha256=bad")
+    body = b'{"entry": []}'
+    assert service.handle_webhook(MagicMock(), raw_body=body, signature=_sign(body))["received"] == 0

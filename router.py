@@ -17,6 +17,7 @@ from app.plugins.instagram_integration.service import (
 
 API_PREFIX = "/instagram_integration"
 MANAGE_PERMISSION = "instagram_integration:manage"
+MAX_WEBHOOK_BODY_BYTES = 1024 * 1024  # Meta batches are small; the body is read before the signature is checked
 
 router = APIRouter(prefix=API_PREFIX, tags=["Instagram Integration"])
 _service = InstagramChatService()
@@ -196,7 +197,7 @@ def verify_webhook(
         challenge = _service.verify_webhook(db, mode=hub_mode, token=hub_verify_token, challenge=hub_challenge)
         return PlainTextResponse(content=challenge)
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Webhook verification failed.") from exc
 
 
 @router.post("/webhook")
@@ -205,15 +206,19 @@ async def receive_webhook(
     x_hub_signature_256: str = Header("", alias="X-Hub-Signature-256"),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    raw_body = await request.body()
-    try:
-        payload = await request.json()
-    except ValueError:
-        payload = {}
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_WEBHOOK_BODY_BYTES:
+        raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="Webhook payload exceeds maximum allowed size.")
+    chunks = bytearray()
+    async for chunk in request.stream():
+        chunks.extend(chunk)
+        if len(chunks) > MAX_WEBHOOK_BODY_BYTES:
+            raise HTTPException(status_code=status.HTTP_413_CONTENT_TOO_LARGE, detail="Webhook payload exceeds maximum allowed size.")
+    raw_body = bytes(chunks)
     try:
         # The service does blocking I/O (database, Graph API): keep it off the event loop.
         return await run_in_threadpool(
-            _service.handle_webhook, db, raw_body=raw_body, signature=x_hub_signature_256, payload=payload
+            _service.handle_webhook, db, raw_body=raw_body, signature=x_hub_signature_256
         )
     except PermissionError as exc:
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Webhook verification failed.") from exc

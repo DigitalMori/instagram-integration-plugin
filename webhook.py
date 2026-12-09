@@ -4,13 +4,14 @@ import hashlib
 import hmac
 from typing import Any, Dict, List
 
+from app.core.security import safe_compare
+
 
 def verify_webhook_challenge(mode: str, token: str, challenge: str, expected_token: str) -> str:
     """Validate Meta's hub.mode / hub.verify_token challenge and return hub.challenge."""
-    if not expected_token:
-        raise PermissionError("Webhook verify token is not configured.")
-    if mode != "subscribe" or not hmac.compare_digest((token or "").encode("utf-8"), expected_token.encode("utf-8")):
-        raise PermissionError("Invalid webhook verification token.")
+    # One message for every cause: the answer must not tell whether a verify token is configured.
+    if mode != "subscribe" or not safe_compare(token, expected_token):
+        raise PermissionError("Webhook verification failed.")
     return challenge
 
 
