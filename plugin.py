@@ -12,6 +12,7 @@ from app.plugins.instagram_integration.config import (
     AUTO_REPLY_MESSAGE_KEY,
     DEFAULT_GRAPH_VERSION,
     GRAPH_VERSION_KEY,
+    PAGE_ID_KEY,
     WEBHOOK_VERIFY_TOKEN_KEY,
 )
 from app.plugins.instagram_integration.router import MANAGE_PERMISSION
@@ -69,6 +70,13 @@ class InstagramIntegrationPlugin(BasePlugin):
                 "type": "text",
                 "default": "",
                 "description": N_("Instagram Professional (Business/Creator) Account ID linked to your Facebook Page."),
+            },
+            {
+                "key": PAGE_ID_KEY,
+                "label": N_("Facebook Page ID (optional)"),
+                "type": "text",
+                "default": "",
+                "description": N_("Linked Facebook Page ID used for listing Direct conversations on graph.facebook.com."),
             },
             {
                 "key": ACCESS_TOKEN_KEY,

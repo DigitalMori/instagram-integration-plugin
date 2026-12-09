@@ -6,6 +6,7 @@ from typing import Any, Mapping
 from app.core.security import decrypt_field
 
 ACCOUNT_ID_KEY = "instagram_account_id"
+PAGE_ID_KEY = "instagram_page_id"
 ACCESS_TOKEN_KEY = "instagram_access_token"  # "access_token" in key: stored encrypted and masked by core
 GRAPH_VERSION_KEY = "instagram_graph_version"
 WEBHOOK_VERIFY_TOKEN_KEY = "instagram_webhook_verify_secret"  # "secret" in key: stored encrypted and masked by core
@@ -39,6 +40,7 @@ def clean_account_id(value: Any) -> str:
 @dataclass(frozen=True)
 class InstagramConfig:
     account_id: str = ""
+    page_id: str = ""
     access_token: str = ""
     graph_version: str = DEFAULT_GRAPH_VERSION
     webhook_verify_token: str = ""
@@ -56,6 +58,7 @@ class InstagramConfig:
         extra = extra or {}
         return cls(
             account_id=clean_account_id(extra.get(ACCOUNT_ID_KEY)),
+            page_id=clean_account_id(extra.get(PAGE_ID_KEY)),
             access_token=(decrypt_field(extra.get(ACCESS_TOKEN_KEY) or "") or "").strip(),
             graph_version=_clean_version(extra.get(GRAPH_VERSION_KEY)),
             webhook_verify_token=(decrypt_field(extra.get(WEBHOOK_VERIFY_TOKEN_KEY) or "") or "").strip(),

@@ -111,7 +111,8 @@ class InstagramMessagingClient:
         }
         if after:
             params["after"] = after
-        return self._request("GET", f"{self._config.account_id}/conversations", params=params)
+        target_id = self._config.page_id or self._config.account_id
+        return self._request("GET", f"{target_id}/conversations", params=params)
 
     def get_conversation_messages(
         self, conversation_id: str, limit: int = 25, after: Optional[str] = None
