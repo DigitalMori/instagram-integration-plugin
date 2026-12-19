@@ -270,7 +270,7 @@ def test_webhook_send_failure_does_not_stop_the_batch():
 def test_plugin_contract():
     plugin = InstagramIntegrationPlugin()
     assert plugin.id == "instagram_integration"
-    assert plugin.version == "1.2.8"
+    assert plugin.version == "1.2.9"
     assert plugin.get_api_router() is not None
     assert len(plugin.get_permissions()) == 1
     assert len(plugin.get_navigation_items()) == 1
