@@ -31,7 +31,7 @@ def get_status(db: Session = Depends(get_db)) -> Dict[str, Any]:
 # ---- Messaging ----
 @router.get("/conversations", dependencies=[Depends(require_permission(MANAGE_PERMISSION))])
 def list_conversations(
-    limit: int = Query(25, ge=1, le=50),
+    limit: int = Query(10, ge=1, le=50),
     after: Optional[str] = Query(None, max_length=1024),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:

@@ -103,10 +103,10 @@ class InstagramMessagingClient:
         return payload if isinstance(payload, dict) else {}
 
     # ---- Messaging ----
-    def list_conversations(self, limit: int = 25, after: Optional[str] = None) -> Dict[str, Any]:
+    def list_conversations(self, limit: int = 10, after: Optional[str] = None) -> Dict[str, Any]:
         params: Dict[str, Any] = {
             "platform": "instagram",
-            "fields": "id,updated_time,participants,messages.limit(1){id,message,from,to,created_time}",
+            "fields": "id,updated_time,participants",
             "limit": max(1, min(limit, 50)),
         }
         if after:
